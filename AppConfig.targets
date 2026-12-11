@@ -1,0 +1,50 @@
+<Project>
+  <UsingTask TaskName="EncodeAppConfig" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <SourceFile Required="true" />
+      <OutputFile Required="true" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.Text" />
+      <Using Namespace="System.Text.RegularExpressions" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var source = File.ReadAllText(SourceFile);
+        var code = new StringBuilder("namespace SecAuth; internal static class AppConfig {\n");
+        using (var rng = RandomNumberGenerator.Create())
+        {
+            foreach (var name in new[] { "AppId", "AppName", "AppVersion", "ClientKey" })
+            {
+                var pattern = @"(?m)^[ \t]*internal\s+const\s+string\s+" + name
+                    + @"\s*=\s*""((?:[^""\\\r\n]|\\[""\\])*)""\s*;";
+                var matches = Regex.Matches(source, pattern);
+                if (matches.Count != 1)
+                {
+                    Log.LogError("AppConfig.cs: confira a declaração de " + name + ".");
+                    return false;
+                }
+                var value = Regex.Unescape(matches[0].Groups[1].Value);
+                var bytes = Encoding.UTF8.GetBytes(value);
+                var mask = new byte[bytes.Length];
+                rng.GetBytes(mask);
+                for (int i = 0; i < bytes.Length; i++) bytes[i] ^= mask[i];
+                code.AppendLine("internal static readonly string " + name + " = ConfigDecoder.Decode(\""
+                    + Convert.ToBase64String(bytes) + "\", \"" + Convert.ToBase64String(mask) + "\");");
+            }
+        }
+        File.WriteAllText(OutputFile, code.AppendLine("}").ToString());
+      ]]></Code>
+    </Task>
+  </UsingTask>
+  <Target Name="GenerateAppConfig" BeforeTargets="CoreCompile"
+          Inputs="AppConfig.cs;AppConfig.targets;$(MSBuildProjectFullPath)"
+          Outputs="$(IntermediateOutputPath)AppConfig.g.cs">
+    <EncodeAppConfig SourceFile="$(MSBuildProjectDirectory)/AppConfig.cs"
+                     OutputFile="$(IntermediateOutputPath)AppConfig.g.cs" />
+    <ItemGroup>
+      <Compile Include="$(IntermediateOutputPath)AppConfig.g.cs" />
+      <FileWrites Include="$(IntermediateOutputPath)AppConfig.g.cs" />
+    </ItemGroup>
+  </Target>
+</Project>

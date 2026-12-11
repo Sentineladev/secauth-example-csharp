@@ -2,13 +2,6 @@ using System.Net;
 using System.Text.Json;
 using SecAuth;
 
-if (args is ["--self-test"]) return await SelfTest.RunAsync();
-if (!AppConfig.IsConfigured)
-{
-    Console.Error.WriteLine("Erro de configuração da API: preencha AppId, AppName, AppVersion e ClientKey em AppConfig.cs.");
-    return 1;
-}
-
 if (!OperatingSystem.IsWindows())
 {
     Console.Error.WriteLine("O exemplo interativo usa o identificador de dispositivo do Windows.");
@@ -17,6 +10,10 @@ if (!OperatingSystem.IsWindows())
 
 try
 {
+    if (new[] { AppConfig.AppId, AppConfig.AppName, AppConfig.AppVersion, AppConfig.ClientKey }
+        .Any(string.IsNullOrWhiteSpace))
+        throw new ArgumentException("Configuração incompleta. Preencha AppConfig.cs e compile novamente.");
+
     using var client = new SecAuthClient(
         AppConfig.AppId, AppConfig.AppName, AppConfig.AppVersion, AppConfig.ClientKey);
     using var stop = new CancellationTokenSource();
@@ -105,7 +102,7 @@ static async Task RefreshInBackgroundAsync(SecAuthClient client, CancellationTok
         catch (Exception e) when (e is SecAuthException or HttpRequestException or JsonException or InvalidOperationException ||
             (e is OperationCanceledException && !ct.IsCancellationRequested))
         {
-            // Failed checks never prolong the 90-second window. A hard rejection clears the session.
+
         }
     }
 }

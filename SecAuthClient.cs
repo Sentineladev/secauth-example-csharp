@@ -153,11 +153,15 @@ public sealed class SecAuthClient : IDisposable
     private async Task<ApiResult> SendAsync(string endpoint, object body, string? token, CancellationToken ct)
     {
         using var request = new HttpRequestMessage(HttpMethod.Post, endpoint) { Content = JsonContent.Create(body) };
+        var nonce = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(32));
+        request.Headers.Add("X-SecAuth-Nonce", nonce);
         request.Headers.Add("X-Desktop-Key", clientKey);
         request.Headers.Add("X-Client-Version", version);
         request.Headers.Add("X-Client-App-Fingerprint", fingerprint);
         if (token is not null) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         using var response = await http.SendAsync(request, ct).ConfigureAwait(false);
+        var data = await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false);
+        DesktopSignature.Verify(response, data, endpoint, nonce, time.GetUtcNow());
         if (!response.IsSuccessStatusCode) throw new SecAuthException(response.StatusCode,
             (int)response.StatusCode switch
             {
@@ -169,11 +173,10 @@ public sealed class SecAuthClient : IDisposable
                 429 => "Muitas tentativas. Aguarde antes de tentar de novo.",
                 _ => "SecAuth indisponível ou resposta inesperada."
             });
-        var result = await response.Content.ReadFromJsonAsync<ApiResult>(cancellationToken: ct).ConfigureAwait(false);
+        var result = System.Text.Json.JsonSerializer.Deserialize<ApiResult>(data, System.Text.Json.JsonSerializerOptions.Web);
         return result is { Success: true } ? result
             : throw new InvalidOperationException("O SecAuth não confirmou a operação.");
     }
 
-    // Call LogoutAsync first and stop any refresh loop before disposing.
     public void Dispose() { SetSession(null); http.Dispose(); gate.Dispose(); }
 }
